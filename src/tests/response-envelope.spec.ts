@@ -12,6 +12,7 @@ jest.mock('../lib/prisma', () => ({
     round: { findUnique: jest.fn(), findFirst: jest.fn(), findMany: jest.fn(), update: jest.fn() },
     prediction: { findMany: jest.fn(), update: jest.fn() },
     outboxEvent: { create: jest.fn() },
+    $queryRaw: jest.fn().mockResolvedValue([{ '?column?': 1 }]),
     $disconnect: jest.fn(),
   },
 }));
@@ -31,9 +32,17 @@ jest.mock('../lib/redis', () => ({
   invalidateNamespace: jest.fn(),
   invalidateLeaderboardSortedSet: jest.fn(),
   checkRedisHealth: jest.fn().mockResolvedValue(true),
+  isRedisCacheEnabled: jest.fn().mockReturnValue(false),
+  isRedisConfigured: jest.fn().mockReturnValue(false),
+  isRedisRateLimitConfigured: jest.fn().mockReturnValue(false),
   getCache: jest.fn(),
   setCache: jest.fn(),
   deleteCache: jest.fn(),
+  getJsonFromCache: jest.fn().mockResolvedValue(null),
+  setJsonToCache: jest.fn().mockResolvedValue(undefined),
+  zsetRangeWithScores: jest.fn().mockResolvedValue(null),
+  zsetCard: jest.fn().mockResolvedValue(null),
+  zsetRank: jest.fn().mockResolvedValue(null),
 }));
 
 jest.mock('../services/soroban.service', () => ({
@@ -234,6 +243,8 @@ jest.mock('../middleware/auth.middleware', () => ({
   authenticateUser: (_req: unknown, _res: unknown, next: () => void) => next(),
   requireAdmin: (_req: unknown, _res: unknown, next: () => void) => next(),
   requireOracle: (_req: unknown, _res: unknown, next: () => void) => next(),
+  requireMetricsAuth: (_req: unknown, _res: unknown, next: () => void) => next(),
+  requirePublicMetricsAuth: (_req: unknown, _res: unknown, next: () => void) => next(),
   verifyStellarAuth: (_req: unknown, _res: unknown, next: () => void) => next(),
   bindAuthenticatedWallet: (_req: unknown, _res: unknown, next: () => void) => next(),
   optionalAuthentication: (_req: unknown, _res: unknown, next: () => void) => next(),

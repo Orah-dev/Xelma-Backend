@@ -21,6 +21,7 @@ export enum ErrorCode {
   CHALLENGE_EXPIRED = "CHALLENGE_EXPIRED",
   CHALLENGE_USED = "CHALLENGE_USED",
   INVALID_SIGNATURE = "INVALID_SIGNATURE",
+  AUTH_USER_NOT_FOUND = "AUTH_USER_NOT_FOUND",
   INSUFFICIENT_FUNDS = "INSUFFICIENT_FUNDS",
   ROUND_NOT_ACTIVE = "ROUND_NOT_ACTIVE",
   ROUND_LOCKED = "ROUND_LOCKED",
@@ -30,6 +31,7 @@ export enum ErrorCode {
   IDEMPOTENCY_KEY_CONFLICT = "IDEMPOTENCY_KEY_CONFLICT",
   CONTRACT_INVALID_STATE = "CONTRACT_INVALID_STATE",
   TOURNAMENT_INVALID_STATE = "TOURNAMENT_INVALID_STATE",
+  CHAT_WRITE_DISABLED = "CHAT_WRITE_DISABLED",
 }
 
 export interface ErrorDetail {
@@ -108,6 +110,26 @@ export class TournamentInvalidStateError extends ConflictError {
       ErrorCode.TOURNAMENT_INVALID_STATE,
     );
     this.name = "TournamentInvalidStateError";
+    this.from = from;
+    this.to = to;
+  }
+}
+
+/**
+ * 409 – a round lifecycle transition was attempted out of order (e.g.
+ * resolving a round that is not LOCKED). Distinct from a generic
+ * ConflictError so the round state machine's rejections are
+ * machine-recognisable and can increment the transition-failure metric.
+ */
+export class IllegalRoundTransitionError extends ConflictError {
+  readonly from: string;
+  readonly to: string;
+
+  constructor(from: string, to: string, message?: string) {
+    super(
+      message ?? `Illegal round transition: cannot transition a ${from} round to ${to}.`,
+    );
+    this.name = "IllegalRoundTransitionError";
     this.from = from;
     this.to = to;
   }
@@ -231,6 +253,14 @@ export const ERROR_CATALOG: readonly ErrorCatalogEntry[] = [
       "returned an unexpected error. Retry with backoff.",
   },
   {
+    code: ErrorCode.CHAT_WRITE_DISABLED,
+    status: 503,
+    errorClass: "AppError",
+    description:
+      "Chat writes are temporarily disabled by operators (ENABLE_CHAT_WRITE=false). " +
+      "Existing chat history remains readable; retry later.",
+  },
+  {
     code: ErrorCode.CONFIGURATION_ERROR,
     status: 500,
     errorClass: "ConfigurationError",
@@ -275,6 +305,14 @@ export const ERROR_CATALOG: readonly ErrorCatalogEntry[] = [
     description:
       "Signature does not verify against the supplied wallet address and " +
       "challenge payload.",
+  },
+  {
+    code: ErrorCode.AUTH_USER_NOT_FOUND,
+    status: 401,
+    errorClass: "AuthenticationError",
+    description:
+      "JWT verified, but the user it was issued for no longer exists. The token " +
+      "cannot be used; the client must re-authenticate with a live wallet.",
   },
   {
     code: ErrorCode.INSUFFICIENT_FUNDS,

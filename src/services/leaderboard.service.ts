@@ -14,7 +14,14 @@ import {
   LeaderboardCursorResponse,
   LeaderboardResponse,
 } from "../types/leaderboard.types";
-import { toDecimal, toNumber, serializeMoney } from "../utils/decimal.util";
+import {
+  MONEY_SCALE,
+  ZERO_MONEY,
+  toDecimal,
+  toDecimalString,
+  toNumber,
+} from "../utils/decimal.util";
+import { isPredictionCorrect } from "../utils/prediction-outcome.util";
 import {
   buildCursorMeta,
   buildOffsetMeta,
@@ -37,8 +44,10 @@ const LEADERBOARD_CACHE_TTL_SECONDS = parseInt(
  *
  * Materialized sorted set:
  * - Key: `${REDIS_CACHE_PREFIX}:leaderboard:zset`
- * - Score: totalEarnings (float, higher = better rank)
- * - Member: userId
+ * - Score: `0` (fixed); members are lexicographically encoded
+ *   `Decimal(20, 8)` keys (`encodeLeaderboardMember`) so ranking is
+ *   decimal-safe with zero IEEE 754 float precision loss.
+ * - Member: `<sign>:<12-digit-int>.<8-digit-frac>:<userId>`
  *
  * The sorted set is the primary rank-computation path. When it is absent
  * (Redis unavailable or after invalidation) the service falls back to the
@@ -60,6 +69,17 @@ function calculateAccuracy(correct: number, total: number): number {
 }
 
 /**
+ * Leaderboard earnings use the shared fixed-scale decimal string helper so
+ * every response has the same 8-dp format as other money endpoints (#1165).
+ */
+function serializeLeaderboardMoney(value: any): string {
+  if (value === null || value === undefined || value === "") {
+    return ZERO_MONEY;
+  }
+  return toDecimalString(value, MONEY_SCALE) ?? ZERO_MONEY;
+}
+
+/**
  * Build a `LeaderboardEntry` from a raw `UserStats` row (with `user` included).
  * `rank` must be supplied by the caller because it depends on the query context.
  */
@@ -78,18 +98,20 @@ function buildEntry(
   },
   rank: number,
 ): LeaderboardEntry {
+  // Every monetary field goes through the shared fixed-scale money helper so
+  // leaderboard strings use the same 8-dp decimal format as other endpoints.
   return {
     rank,
     userId: stat.user.id,
     walletAddress: maskWalletAddress(stat.user.walletAddress),
-    totalEarnings: serializeMoney(stat.totalEarnings),
+    totalEarnings: serializeLeaderboardMoney(stat.totalEarnings),
     totalPredictions: stat.totalPredictions,
     accuracy: calculateAccuracy(stat.correctPredictions, stat.totalPredictions),
     modeStats: {
       upDown: {
         wins: stat.upDownWins,
         losses: stat.upDownLosses,
-        earnings: serializeMoney(stat.upDownEarnings),
+        earnings: serializeLeaderboardMoney(stat.upDownEarnings),
         accuracy: calculateAccuracy(
           stat.upDownWins,
           stat.upDownWins + stat.upDownLosses,
@@ -98,7 +120,7 @@ function buildEntry(
       legends: {
         wins: stat.legendsWins,
         losses: stat.legendsLosses,
-        earnings: serializeMoney(stat.legendsEarnings),
+        earnings: serializeLeaderboardMoney(stat.legendsEarnings),
         accuracy: calculateAccuracy(
           stat.legendsWins,
           stat.legendsWins + stat.legendsLosses,
@@ -412,6 +434,9 @@ export async function updateUserStatsForRound(roundId: string): Promise<void> {
     where: { id: roundId },
     include: {
       predictions: {
+        where: {
+          chainStatus: { in: ['CONFIRMED', 'NOT_REQUIRED'] },
+        },
         include: { user: true },
       },
     },
@@ -424,7 +449,7 @@ export async function updateUserStatsForRound(roundId: string): Promise<void> {
   // Process each prediction inside its own transaction so a failure on one
   // user does not roll back the others.
   for (const prediction of round.predictions) {
-    const isCorrect = calculatePredictionResult(prediction, round);
+    const isCorrect = isPredictionCorrect(prediction, round);
     const earnings = toDecimal(
       isCorrect ? toNumber(prediction.amount) : -toNumber(prediction.amount),
     );
@@ -476,19 +501,7 @@ export async function updateUserStatsForRound(roundId: string): Promise<void> {
 // Private helpers
 // ─────────────────────────────────────────────────────────────────────────────
 
-function calculatePredictionResult(prediction: any, round: any): boolean {
-  if (round.startPrice === null || round.endPrice === null) return false;
+// The "was this prediction correct?" rule now lives in
+// `src/utils/prediction-outcome.util.ts` so the incremental writer here and
+// the full rebuild in `stats.service.ts` (Issue #877) can never disagree.
 
-  if (round.mode === GameMode.UP_DOWN) {
-    const priceWentUp = round.endPrice.gt(round.startPrice);
-    return (
-      (prediction.side === "UP" && priceWentUp) ||
-      (prediction.side === "DOWN" && !priceWentUp)
-    );
-  } else {
-    if (!prediction.priceRange) return false;
-    const range = prediction.priceRange as { min: number; max: number };
-    const endPrice = toNumber(round.endPrice);
-    return endPrice >= range.min && endPrice <= range.max;
-  }
-}
